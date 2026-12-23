@@ -1,0 +1,19 @@
+# Delta Bot
+Macro bot for Geometry Dash 2.2081 (Geode 5.11.2).
+
+## Build
+- Local: install the Geode CLI and SDK 5.11.2, change `id` and `developer` in mod.json, then run `geode build`.
+- No toolchain: push this folder to a GitHub repo and download the artifact from the Actions tab.
+
+## Use
+- Open with the **DB** button (main menu / pause menu) or **F8**.
+- **Record** restarts the level. Practice mode is supported; respawning trims the macro to the checkpoint.
+  After a respawn, press the button again (held inputs are released).
+- Finishing a level while recording auto-saves a `.deltabot` file.
+- **Frame stepper**: press **V** or the on-screen Step button.
+- Turn off Click Between Frames mods while botting.
+
+## Limits
+- Inputs only, no position correction, so some levels can desync.
+- TPS bypass is 240 to 1000 and runs one game update per tick, so high values cost FPS.
+- GDR2 files from other bots may need the "Playback frame offset" setting.

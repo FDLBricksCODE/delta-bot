@@ -1,0 +1,17 @@
+{
+    "geode": "5.11.2",
+    "gd": { "win": "2.2081", "android": "2.2081", "mac": "2.2081", "ios": "2.2081" },
+    "id": "yourname.delta-bot",
+    "name": "Delta Bot",
+    "version": "v1.0.0",
+    "developer": "yourname",
+    "description": "Macro bot with .deltabot and GDR2, speedhack, TPS bypass, frame stepper, noclip, hitboxes and click sounds.",
+    "tags": ["gameplay", "utility", "cheat"],
+    "resources": { "files": ["resources/*.wav"] },
+    "settings": {
+        "open-menu": { "type": "keybind", "name": "Open menu", "default": "F8" },
+        "step-frame": { "type": "keybind", "name": "Step one frame", "default": "V" },
+        "speedhack-audio": { "type": "bool", "name": "Speedhack affects audio", "default": true },
+        "playback-offset": { "type": "int", "name": "Playback frame offset", "description": "Shifts inputs during playback. Try -1 or 1 if a macro from another bot is slightly off.", "default": 0, "min": -20, "max": 20 }
+    }
+}

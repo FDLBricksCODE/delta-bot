@@ -1,0 +1,64 @@
+#pragma once
+#include <Geode/Geode.hpp>
+#include <filesystem>
+
+using namespace geode::prelude;
+
+namespace delta {
+    enum class Mode { Idle, Record, Play };
+
+    struct Input {
+        uint64_t frame;
+        uint8_t button; // 1 jump, 2 left, 3 right
+        bool player2;
+        bool down;
+    };
+
+    struct Macro {
+        uint32_t levelID = 0;
+        std::string levelName;
+        double tps = 240.0;
+        bool platformer = false;
+        std::vector<Input> inputs;
+    };
+
+    struct State {
+        Mode mode = Mode::Idle;
+        Macro macro;
+        size_t index = 0;        // next input to play
+        uint64_t tickFrame = 0;  // frame of the tick being processed
+        bool inTick = false;
+        bool injecting = false;
+        bool resetting = false;
+        bool tainted = false;    // a cheat was used this attempt
+        double feed = 0.0;       // exact delta handed to the game
+        int steps = 0;           // pending frame-stepper steps
+
+        bool speedOn = false, tpsOn = false, stepper = false, noclip = false;
+        bool hitboxes = false, clicks = false, safeMode = true;
+        double speed = 1.0, tps = 480.0, volume = 1.0;
+
+        static State& get();
+        void load();
+        void save() const;
+        double effectiveTps() const {
+            if (mode != Mode::Idle) return macro.tps;
+            return tpsOn ? tps : 240.0;
+        }
+    };
+
+    std::filesystem::path macroDir();
+    std::vector<std::filesystem::path> listMacros();
+    Result<> saveMacro(std::string const& name, bool gdr2);
+    Result<> loadMacro(std::filesystem::path const& path);
+
+    Result<> startBot(Mode mode);
+    void stopBot();
+
+    void playClick(bool down);
+    Result<> setClickSound(std::filesystem::path const& path, bool down);
+    void resetClickSounds();
+    std::string clickSoundName(bool down);
+
+    void showMenu();
+}
