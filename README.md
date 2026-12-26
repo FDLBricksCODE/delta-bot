@@ -11,7 +11,10 @@ Macro bot for Geometry Dash 2.2081 (Geode 5.11.2).
   After a respawn, press the button again (held inputs are released).
 - Finishing a level while recording auto-saves a `.deltabot` file.
 - **Frame stepper**: press **V** or the on-screen Step button.
-- Turn off Click Between Frames mods while botting.
+- **CBF botting** (checkbox on the Bot tab) records where inside each tick you clicked. It applies to new
+  recordings; a CBF `.deltabot` always plays back with CBF timing. It cannot be saved as GDR2.
+  With Safe mode on, CBF recording attempts do not save progress.
+- If the Click Between Frames mod is installed, turn on its Soft Toggle while botting.
 
 ## Limits
 - Inputs only, no position correction, so some levels can desync.

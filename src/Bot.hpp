@@ -12,6 +12,7 @@ namespace delta {
         uint8_t button; // 1 jump, 2 left, 3 right
         bool player2;
         bool down;
+        uint16_t sub = 0; // CBF: position inside the tick, in 1/65536ths
     };
 
     struct Macro {
@@ -19,6 +20,7 @@ namespace delta {
         std::string levelName;
         double tps = 240.0;
         bool platformer = false;
+        bool cbf = false; // only .deltabot can hold this
         std::vector<Input> inputs;
     };
 
@@ -34,8 +36,20 @@ namespace delta {
         double feed = 0.0;       // exact delta handed to the game
         int steps = 0;           // pending frame-stepper steps
 
+        // CBF botting
+        std::vector<Input> scheduled; // real clicks waiting for their tick
+        std::vector<Input> midTick;   // inputs to apply inside the current tick
+        bool midStep = false, split1 = false, split2 = false, p2Done = false;
+        float rotationDelta = 0.f;
+        cocos2d::CCPoint pos1, pos2;
+        void clearCbf() {
+            scheduled.clear();
+            midTick.clear();
+            split1 = split2 = p2Done = false;
+        }
+
         bool speedOn = false, tpsOn = false, stepper = false, noclip = false;
-        bool hitboxes = false, clicks = false, safeMode = true;
+        bool hitboxes = false, clicks = false, safeMode = true, cbf = false;
         double speed = 1.0, tps = 480.0, volume = 1.0;
 
         static State& get();

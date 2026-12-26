@@ -268,7 +268,8 @@ class DeltaMenu : public Popup {
         auto& s = State::get();
         char const* mode = s.mode == Mode::Record ? "Recording" : s.mode == Mode::Play ? "Playing" : "Idle";
         m_status->setString(fmt::format(
-            "{}  |  {} inputs  |  {:.0f} TPS", mode, s.macro.inputs.size(),
+            "{}{}  |  {} inputs  |  {:.0f} TPS", mode,
+            (s.mode == Mode::Idle && s.macro.inputs.empty() ? s.cbf : s.macro.cbf) ? " (CBF)" : "", s.macro.inputs.size(),
             s.macro.inputs.empty() && s.mode == Mode::Idle ? (s.tpsOn ? s.tps : 240.0) : s.macro.tps
         ).c_str());
     }
@@ -345,6 +346,29 @@ class DeltaMenu : public Popup {
         m_controls.push_back(item);
     }
 
+    void checkbox(float y, char const* title, bool& value) {
+        card(y, 30.f);
+        text(title, { LEFT + 12.f, y }, .7f, true, RIGHT - LEFT - 50.f);
+        CCSize size { 20.f, 20.f };
+        ccColor4F off { 1.f, 1.f, 1.f, .10f };
+        auto box = roundRect(size, 5.f, value ? ACCENT : off);
+        auto tick = CCDrawNode::create();
+        tick->setBlendFunc({ GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA });
+        tick->drawSegment({ 5.f, 10.f }, { 8.5f, 6.5f }, 1.3f, { 1.f, 1.f, 1.f, 1.f });
+        tick->drawSegment({ 8.5f, 6.5f }, { 15.f, 13.5f }, 1.3f, { 1.f, 1.f, 1.f, 1.f });
+        tick->setVisible(value);
+        box->addChild(tick);
+        auto item = CCMenuItemExt::createSpriteExtra(box, [&value, box, tick, size, off](auto) {
+            value = !value;
+            paintRound(box, size, 5.f, value ? ACCENT : off);
+            tick->setVisible(value);
+            State::get().save();
+        });
+        item->setPosition({ RIGHT - 20.f, y });
+        m_buttonMenu->addChild(item);
+        m_controls.push_back(item);
+    }
+
     TextInput* input(CCPoint pos, float width, std::string const& value, char const* hint) {
         auto box = TextInput::create(width, hint, "chatFont.fnt");
         box->setString(value);
@@ -408,7 +432,7 @@ class DeltaMenu : public Popup {
         button("Save GDR2", { MID + 72.f, 72.f }, 130.f, ACCENT, [this] {
             report(saveMacro(std::string(m_name->getString()), true), "Saved GDR2");
         });
-        text("Tip: record in practice mode to fix mistakes.", { MID, 30.f }, .6f, false, 290.f);
+        checkbox(32.f, "CBF botting for new recordings (.deltabot only)", s.cbf);
     }
 
     void load(std::filesystem::path const& path) {

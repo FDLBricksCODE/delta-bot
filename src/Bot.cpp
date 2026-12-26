@@ -18,6 +18,7 @@ namespace delta {
         hitboxes = m->getSavedValue<bool>("hitboxes", false);
         clicks = m->getSavedValue<bool>("clicks", false);
         safeMode = m->getSavedValue<bool>("safe-mode", true);
+        cbf = m->getSavedValue<bool>("cbf", false);
         speed = std::clamp(m->getSavedValue<double>("speed", 1.0), 0.05, 10.0);
         tps = std::clamp(m->getSavedValue<double>("tps", 480.0), 240.0, 1000.0);
         volume = std::clamp(m->getSavedValue<double>("volume", 1.0), 0.0, 2.0);
@@ -31,6 +32,7 @@ namespace delta {
         m->setSavedValue("hitboxes", hitboxes);
         m->setSavedValue("clicks", clicks);
         m->setSavedValue("safe-mode", safeMode);
+        m->setSavedValue("cbf", cbf);
         m->setSavedValue("speed", speed);
         m->setSavedValue("tps", tps);
         m->setSavedValue("volume", volume);
@@ -62,8 +64,9 @@ namespace delta {
 
     // "DBOT", version, flags, tps*1000, level id, name, count, inputs
     // each input: (frame delta << 4) | (button << 2) | (player2 << 1) | down
+    // version 2 is used for CBF macros: every input is followed by its sub-tick position
     static std::vector<uint8_t> encode(Macro const& m) {
-        std::vector<uint8_t> out = { 'D', 'B', 'O', 'T', 1, uint8_t(m.platformer) };
+        std::vector<uint8_t> out = { 'D', 'B', 'O', 'T', uint8_t(m.cbf ? 2 : 1), uint8_t(m.platformer) };
         putVar(out, static_cast<uint64_t>(std::llround(m.tps * 1000.0)));
         putVar(out, m.levelID);
         putVar(out, m.levelName.size());
@@ -72,6 +75,7 @@ namespace delta {
         uint64_t last = 0;
         for (auto const& i : m.inputs) {
             putVar(out, ((i.frame - last) << 4) | (i.button << 2) | (i.player2 << 1) | int(i.down));
+            if (m.cbf) putVar(out, i.sub);
             last = i.frame;
         }
         return out;
@@ -80,9 +84,10 @@ namespace delta {
     static Result<Macro> decode(std::vector<uint8_t> const& in) {
         if (in.size() < 6 || std::string_view(reinterpret_cast<char const*>(in.data()), 4) != "DBOT")
             return Err("Not a .deltabot file");
-        if (in[4] != 1) return Err("Unsupported .deltabot version");
+        if (in[4] != 1 && in[4] != 2) return Err("Unsupported .deltabot version");
         Macro m;
         m.platformer = in[5] & 1;
+        m.cbf = in[4] == 2;
         size_t pos = 6;
         uint64_t tps, id, len, count;
         if (!getVar(in, pos, tps) || !getVar(in, pos, id) || !getVar(in, pos, len) || len > in.size() - pos)
@@ -98,7 +103,9 @@ namespace delta {
             uint64_t v;
             if (!getVar(in, pos, v)) return Err("File is truncated");
             frame += v >> 4;
-            m.inputs.push_back({ frame, uint8_t((v >> 2) & 3), bool(v & 2), bool(v & 1) });
+            uint64_t part = 0;
+            if (m.cbf && (!getVar(in, pos, part) || part > 0xffff)) return Err("Bad CBF timing data");
+            m.inputs.push_back({ frame, uint8_t((v >> 2) & 3), bool(v & 2), bool(v & 1), uint16_t(part) });
         }
         return Ok(std::move(m));
     }
@@ -129,6 +136,7 @@ namespace delta {
     Result<> saveMacro(std::string const& rawName, bool gdr2) {
         auto& s = State::get();
         if (s.macro.inputs.empty()) return Err("Nothing recorded yet");
+        if (gdr2 && s.macro.cbf) return Err("CBF macros can only be saved as .deltabot");
 
         std::string name;
         for (unsigned char c : rawName) {
@@ -193,10 +201,16 @@ namespace delta {
     Result<> startBot(Mode mode) {
         auto& s = State::get();
         if (mode == Mode::Play && s.macro.inputs.empty()) return Err("Load or record a macro first");
+        if (auto other = Loader::get()->getLoadedMod("syzzi.click_between_frames")) {
+            if (!other->getSettingValue<bool>("soft-toggle"))
+                return Err("Turn on Soft Toggle in the Click Between Frames mod first");
+        }
         s.mode = Mode::Idle;
+        s.clearCbf();
         if (mode == Mode::Record) {
             s.macro = Macro{};
             s.macro.tps = s.tpsOn ? s.tps : 240.0;
+            s.macro.cbf = s.cbf;
         }
         s.mode = mode;
         s.index = 0;
@@ -213,6 +227,7 @@ namespace delta {
         auto& s = State::get();
         bool wasPlaying = s.mode == Mode::Play;
         s.mode = Mode::Idle;
+        s.clearCbf();
         if (auto pl = PlayLayer::get(); pl && wasPlaying) {
             s.resetting = true; // no click sounds for these releases
             for (int button = 1; button <= 3; button++) {

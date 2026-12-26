@@ -2,6 +2,7 @@
 #include <Geode/modify/CCScheduler.hpp>
 #include <Geode/modify/GJBaseGameLayer.hpp>
 #include <Geode/modify/PlayLayer.hpp>
+#include <Geode/modify/PlayerObject.hpp>
 #include <Geode/modify/PauseLayer.hpp>
 #include <Geode/modify/MenuLayer.hpp>
 #include <Geode/loader/SettingV3.hpp>
@@ -11,6 +12,24 @@ using namespace delta;
 
 static bool isPlayLayer(GJBaseGameLayer* layer) {
     return PlayLayer::get() && static_cast<GJBaseGameLayer*>(PlayLayer::get()) == layer;
+}
+
+// applies a bot input, recording it if we are recording a CBF macro
+static void applyInput(GJBaseGameLayer* layer, Input input) {
+    auto& s = State::get();
+    s.injecting = true;
+    layer->handleButton(input.down, input.button, !input.player2);
+    s.injecting = false;
+    if (s.mode == Mode::Record) {
+        input.frame = s.tickFrame;
+        s.macro.inputs.push_back(input);
+    }
+}
+
+static void flushMidTick(GJBaseGameLayer* layer) {
+    auto inputs = std::move(State::get().midTick);
+    State::get().midTick.clear();
+    for (auto const& input : inputs) applyInput(layer, input);
 }
 
 class $modify(cocos2d::CCScheduler) {
@@ -35,7 +54,30 @@ class $modify(cocos2d::CCScheduler) {
 class $modify(DeltaBaseLayer, GJBaseGameLayer) {
     struct Fields {
         double accumulator = 0.0;
+        double lastInputTime = 0.0;
     };
+
+    // turns real click timestamps into (tick, position inside tick)
+    void scheduleClicks(int count) {
+        auto& s = State::get();
+        auto fields = m_fields.self();
+        double now = utils::getInputTimestamp();
+        double span = now - fields->lastInputTime;
+        bool timed = !s.stepper && fields->lastInputTime > 0.0 && span > 0.0 && span < 0.25;
+
+        for (auto const& command : m_queuedButtons) {
+            double u = timed ? std::clamp((command.m_timestamp - fields->lastInputTime) / span, 0.0, 0.999999) : 0.0;
+            double position = u * count;
+            int tick = static_cast<int>(position);
+            s.scheduled.push_back({
+                static_cast<uint64_t>(m_gameState.m_currentProgress) + tick,
+                static_cast<uint8_t>(command.m_button), command.m_isPlayer2, command.m_isPush,
+                static_cast<uint16_t>((position - tick) * 65536.0)
+            });
+        }
+        m_queuedButtons.clear();
+        fields->lastInputTime = now;
+    }
 
     void update(float dt) {
         auto& s = State::get();
@@ -74,6 +116,10 @@ class $modify(DeltaBaseLayer, GJBaseGameLayer) {
             }
         }
         if (count <= 0) return;
+        if (s.mode == Mode::Record && s.macro.cbf) {
+            this->scheduleClicks(count);
+            if (s.safeMode) s.tainted = true;
+        }
 
         if (tps == 240.0) {
             s.feed = count * tick;
@@ -104,17 +150,27 @@ class $modify(DeltaBaseLayer, GJBaseGameLayer) {
         auto& s = State::get();
         if (!isPlayLayer(this)) return GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
 
+        flushMidTick(this); // left over if the player did not update last tick
+        s.split1 = s.split2 = s.p2Done = false;
         s.tickFrame = m_gameState.m_currentProgress;
         s.inTick = true;
-        if (s.mode == Mode::Play) {
+
+        // inputs at the very start of the tick apply now, the rest inside the player update
+        auto queue = [&](Input input) {
+            if (s.macro.cbf && input.sub > 0) s.midTick.push_back(input);
+            else applyInput(this, input);
+        };
+        if (s.mode == Mode::Record && s.macro.cbf) {
+            auto it = s.scheduled.begin();
+            for (; it != s.scheduled.end() && it->frame <= s.tickFrame; ++it) queue(*it);
+            s.scheduled.erase(s.scheduled.begin(), it);
+        }
+        else if (s.mode == Mode::Play) {
             int64_t offset = Mod::get()->getSettingValue<int64_t>("playback-offset");
             auto const& inputs = s.macro.inputs;
             while (s.index < inputs.size() &&
                    static_cast<int64_t>(inputs[s.index].frame) + offset <= static_cast<int64_t>(s.tickFrame)) {
-                auto input = inputs[s.index++];
-                s.injecting = true;
-                this->handleButton(input.down, input.button, !input.player2);
-                s.injecting = false;
+                queue(inputs[s.index++]);
             }
         }
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
@@ -130,11 +186,102 @@ class $modify(DeltaBaseLayer, GJBaseGameLayer) {
         GJBaseGameLayer::handleButton(down, button, isPlayer1);
         if (s.resetting) return;
 
-        if (s.mode == Mode::Record) {
+        if (s.mode == Mode::Record && !s.injecting) {
             uint64_t frame = s.inTick ? s.tickFrame : m_gameState.m_currentProgress;
             s.macro.inputs.push_back({ frame, static_cast<uint8_t>(button), !isPlayer1, down });
         }
         if (s.clicks) playClick(down);
+    }
+};
+
+// Step splitting adapted from Click Between Frames by theyareonit (MIT, see THIRD_PARTY.md)
+static void settle(PlayerObject* p, float stepDelta, float part, bool first, bool startedOnGround) {
+    auto layer = PlayLayer::get();
+    if (first && ((p->m_yVelocity < 0) ^ p->m_isUpsideDown)) p->m_isOnGround = startedOnGround;
+    layer->checkCollisions(p, (!p->m_isOnSlope || p->m_isDart) ? 0.f : stepDelta, true);
+    p->updateRotation(part);
+    p->m_collisionLogTop->removeAllObjects();
+    p->m_collisionLogBottom->removeAllObjects();
+    p->m_collisionLogLeft->removeAllObjects();
+    p->m_collisionLogRight->removeAllObjects();
+    p->m_lastCollisionLeft = p->m_lastCollisionRight = -1;
+    p->m_lastCollisionBottom = p->m_lastCollisionTop = -1;
+}
+
+// mid-air cube (no orb) etc. just buffers, so splitting it is not needed
+static bool shouldSplit(PlayerObject* p, bool click, bool release, bool orb) {
+    return p->m_isOnGround || p->m_isDashing || p->m_isDart || p->m_isBird || p->m_isShip ||
+        p->m_isSwing || (p->m_isRobot && release) || (orb && click);
+}
+
+class $modify(PlayerObject) {
+    void update(float dt) {
+        auto& s = State::get();
+        auto layer = PlayLayer::get();
+        if (!layer || s.midStep) return PlayerObject::update(dt);
+        if (this == layer->m_player2 && s.p2Done) return; // already advanced with player 1
+        if (this != layer->m_player1 || s.midTick.empty()) return PlayerObject::update(dt);
+
+        auto inputs = std::move(s.midTick);
+        s.midTick.clear();
+
+        PlayerObject* p1 = this;
+        PlayerObject* p2 = layer->m_player2;
+        bool dual = layer->m_gameState.m_isDualMode && p2;
+        bool click = false, release = false;
+        for (auto const& input : inputs) (input.down ? click : release) = true;
+        bool orb = p1->m_touchingRings->count() || (dual && p2->m_touchingRings->count());
+
+        s.split1 = shouldSplit(p1, click, release, orb);
+        s.split2 = dual && shouldSplit(p2, click, release, orb);
+        bool ground1 = p1->m_isOnGround;
+        bool ground2 = dual && p2->m_isOnGround;
+        s.pos1 = p1->getPosition();
+        if (dual) s.pos2 = p2->getPosition();
+
+        s.midStep = true;
+        float done = 0.f;
+        for (size_t i = 0; i <= inputs.size(); i++) {
+            bool last = i == inputs.size();
+            float target = last ? 1.f : inputs[i].sub / 65536.f;
+            float part = dt * std::max(target - done, 0.00001f);
+            s.rotationDelta = part;
+
+            if (s.split1) {
+                PlayerObject::update(part);
+                if (!last) settle(p1, dt, part, i == 0, ground1);
+            }
+            else if (last) PlayerObject::update(dt);
+
+            if (dual) {
+                if (s.split2) {
+                    p2->update(part);
+                    if (!last) settle(p2, dt, part, i == 0, ground2);
+                }
+                else if (last) p2->update(dt);
+            }
+
+            if (!last) applyInput(layer, inputs[i]);
+            done = target;
+        }
+        s.midStep = false;
+        s.p2Done = dual;
+    }
+
+    // the game rotates once more after the step: only rotate by the remaining part
+    void updateRotation(float dt) {
+        auto& s = State::get();
+        auto layer = PlayLayer::get();
+        if (layer && !s.midStep) {
+            bool first = this == layer->m_player1 && s.split1;
+            bool second = this == layer->m_player2 && s.split2;
+            if (first || second) {
+                PlayerObject::updateRotation(s.rotationDelta);
+                m_lastPosition = first ? s.pos1 : s.pos2;
+                return;
+            }
+        }
+        PlayerObject::updateRotation(dt);
     }
 };
 
@@ -209,7 +356,11 @@ class $modify(DeltaPlayLayer, PlayLayer) {
         PlayLayer::resetLevel();
         s.resetting = false;
         s.steps = 0;
-        static_cast<DeltaBaseLayer*>(static_cast<GJBaseGameLayer*>(this))->m_fields->accumulator = 0.0;
+        s.clearCbf();
+        m_queuedButtons.clear();
+        auto base = static_cast<DeltaBaseLayer*>(static_cast<GJBaseGameLayer*>(this));
+        base->m_fields->accumulator = 0.0;
+        base->m_fields->lastInputTime = 0.0;
 
         uint64_t frame = m_gameState.m_currentProgress;
         if (!m_isPracticeMode || frame == 0) s.tainted = false;
@@ -302,6 +453,7 @@ class $modify(DeltaPlayLayer, PlayLayer) {
         s.steps = 0;
         s.feed = 0.0;
         s.stepper = false;
+        s.clearCbf();
         PlayLayer::onQuit();
     }
 };
