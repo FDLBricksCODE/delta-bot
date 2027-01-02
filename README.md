@@ -1,9 +1,5 @@
 # Delta Bot
-Macro bot for Geometry Dash 2.2091 (Geode 6.2.1).
-
-## Build
-- Local: install the Geode CLI and SDK 6.2.1, change `id` and `developer` in mod.json, then run `geode build`.
-- No toolchain: push this folder to a GitHub repo and download the artifact from the Actions tab.
+Macro bot for Geometry Dash
 
 ## Use
 - Open with the **DB** button (main menu / pause menu) or **F8**.
@@ -20,7 +16,6 @@ Macro bot for Geometry Dash 2.2091 (Geode 6.2.1).
 `.deltabot`, `.gdr2` and `.gdr.json`. Only `.deltabot` can hold CBF timing.
 
 ## Limits
-- Macros recorded on 2.2081 load, but may desync on 2.2091.
 - No TPS bypass on macOS (240 TPS only).
 - Inputs only, no position correction, so some levels can desync.
 - TPS bypass is 240 to 1000 and runs one game update per tick, so high values cost FPS.
