@@ -110,48 +110,104 @@ namespace delta {
         return Ok(std::move(m));
     }
 
+    // ---------------------------------------------------------------- JSON
+    // the common .gdr.json layout, so other bots can read it
+
+    static std::vector<uint8_t> encodeJson(Macro const& m) {
+        auto inputs = matjson::Value::array();
+        for (auto const& i : m.inputs) {
+            inputs.push(matjson::makeObject({
+                { "frame", i.frame }, { "btn", int(i.button) }, { "2p", i.player2 }, { "down", i.down }
+            }));
+        }
+        auto root = matjson::makeObject({
+            { "gameVersion", 2.2091 },
+            { "version", 1.0 },
+            { "author", std::string(GJAccountManager::get()->m_username) },
+            { "description", "" },
+            { "duration", m.inputs.back().frame / m.tps },
+            { "framerate", m.tps },
+            { "seed", 0 },
+            { "coins", 0 },
+            { "ldm", false },
+            { "bot", matjson::makeObject({ { "name", "Delta Bot" }, { "version", "1.2.0" } }) },
+            { "level", matjson::makeObject({ { "id", m.levelID }, { "name", m.levelName } }) },
+        });
+        root["inputs"] = std::move(inputs);
+        auto text = root.dump(matjson::NO_INDENTATION);
+        return { text.begin(), text.end() };
+    }
+
+    static Result<Macro> decodeJson(std::vector<uint8_t> const& data) {
+        auto parsed = matjson::parse(std::string(data.begin(), data.end()));
+        if (!parsed) return Err("Invalid JSON");
+        auto root = std::move(parsed).unwrap();
+        if (!root["inputs"].isArray()) return Err("JSON has no inputs list");
+
+        Macro m;
+        m.tps = root["framerate"].asDouble().unwrapOr(240.0);
+        m.levelID = static_cast<uint32_t>(root["level"]["id"].asInt().unwrapOr(0));
+        m.levelName = root["level"]["name"].asString().unwrapOr("");
+        for (auto const& entry : root["inputs"]) {
+            auto frame = entry["frame"].asInt();
+            auto down = entry["down"].asBool();
+            auto button = entry["btn"].asInt().unwrapOr(1);
+            if (!frame || !down || frame.unwrap() < 0 || button < 1 || button > 3)
+                return Err("JSON has a bad input entry");
+            m.platformer |= button != 1;
+            m.inputs.push_back({
+                static_cast<uint64_t>(frame.unwrap()), static_cast<uint8_t>(button),
+                entry["2p"].asBool().unwrapOr(false), down.unwrap()
+            });
+        }
+        std::stable_sort(m.inputs.begin(), m.inputs.end(), [](Input const& a, Input const& b) {
+            return a.frame < b.frame;
+        });
+        return Ok(std::move(m));
+    }
+
     // ---------------------------------------------------------------- files
 
-    std::filesystem::path macroDir() {
-        auto dir = Mod::get()->getSaveDir() / "macros";
+    asp::fs::Path macroDir() {
+        auto dir = Mod::get()->getSaveDir().join("macros");
         (void)utils::file::createDirectoryAll(dir);
         return dir;
     }
 
-    static std::string lowerExt(std::filesystem::path const& p) {
-        return utils::string::toLower(utils::string::pathToString(p.extension()));
+    static std::string lowerExt(asp::fs::Path const& p) {
+        auto ext = p.extension(); // without the dot
+        return ext ? "." + utils::string::toLower(std::string(*ext)) : std::string();
     }
 
-    std::vector<std::filesystem::path> listMacros() {
-        std::vector<std::filesystem::path> out;
-        std::error_code ec;
-        for (auto const& e : std::filesystem::directory_iterator(macroDir(), ec)) {
-            auto ext = lowerExt(e.path());
-            if (ext == ".deltabot" || ext == ".gdr2") out.push_back(e.path());
+    std::vector<asp::fs::Path> listMacros() {
+        std::vector<asp::fs::Path> out;
+        for (auto const& path : utils::file::readDirectory(macroDir()).unwrapOrDefault()) {
+            auto ext = lowerExt(path);
+            if (ext == ".deltabot" || ext == ".gdr2" || ext == ".json") out.push_back(path);
         }
         std::sort(out.begin(), out.end());
         return out;
     }
 
-    Result<> saveMacro(std::string const& rawName, bool gdr2) {
+    Result<> saveMacro(std::string const& rawName, Format format) {
         auto& s = State::get();
         if (s.macro.inputs.empty()) return Err("Nothing recorded yet");
-        if (gdr2 && s.macro.cbf) return Err("CBF macros can only be saved as .deltabot");
+        if (format != Format::DeltaBot && s.macro.cbf) return Err("CBF macros can only be saved as .deltabot");
 
         std::string name;
         for (unsigned char c : rawName) {
             if (c >= 32 && std::string_view("<>:\"/\\|?*").find(c) == std::string_view::npos) name += char(c);
         }
         if (name.empty()) name = "macro";
-        name += gdr2 ? ".gdr2" : ".deltabot";
-        auto path = macroDir() / std::filesystem::path(std::u8string(name.begin(), name.end()));
+        name += format == Format::GDR2 ? ".gdr2" : format == Format::Json ? ".gdr.json" : ".deltabot";
+        auto path = macroDir().join(name);
 
         std::vector<uint8_t> data;
-        if (gdr2) {
+        if (format == Format::GDR2) {
             GDRMacro r;
             auto const& m = s.macro;
             r.author = std::string(GJAccountManager::get()->m_username);
-            r.gameVersion = 22081;
+            r.gameVersion = 22091;
             r.framerate = m.tps;
             r.platformer = m.platformer;
             r.levelInfo.id = m.levelID;
@@ -162,12 +218,13 @@ namespace delta {
             if (res.isErr()) return Err(res.unwrapErr());
             data = std::move(res).unwrap();
         }
-        else data = encode(s.macro);
+        else data = format == Format::Json ? encodeJson(s.macro) : encode(s.macro);
 
-        return utils::file::writeBinary(path, data);
+        GEODE_UNWRAP(utils::file::writeBinary(path, data));
+        return Ok();
     }
 
-    Result<> loadMacro(std::filesystem::path const& path) {
+    Result<> loadMacro(asp::fs::Path const& path) {
         auto read = utils::file::readBinary(path);
         if (!read) return Err("Could not read the file");
         std::vector<uint8_t> data = std::move(read).unwrap();
@@ -186,10 +243,14 @@ namespace delta {
             m.levelName = r.levelInfo.name;
             for (auto const& i : r.inputs) m.inputs.push_back({ i.frame, i.button, i.player2, i.down });
         }
+        else if (lowerExt(path) == ".json") {
+            GEODE_UNWRAP_INTO(m, decodeJson(data));
+        }
         else {
             GEODE_UNWRAP_INTO(m, decode(data));
         }
-        if (!(m.tps >= 240.0 && m.tps <= 1000.0)) return Err("Macro TPS must be between 240 and 1000");
+        if (!(m.tps >= 240.0 && m.tps <= MAX_TPS))
+            return Err(MAX_TPS > 240.0 ? "Macro TPS must be between 240 and 1000" : "Only 240 TPS macros work on macOS");
 
         stopBot();
         State::get().macro = std::move(m);
@@ -249,7 +310,7 @@ namespace delta {
     static std::string soundPath(bool down) {
         auto custom = Mod::get()->getSavedValue<std::string>(down ? "press-sound" : "release-sound", "");
         if (!custom.empty()) return custom;
-        return utils::string::pathToString(Mod::get()->getResourcesDir() / (down ? "press.wav" : "release.wav"));
+        return Mod::get()->getResourcesDir().join(down ? "press.wav" : "release.wav").string();
     }
 
     std::string clickSoundName(bool down) {
@@ -277,13 +338,13 @@ namespace delta {
         }
     }
 
-    Result<> setClickSound(std::filesystem::path const& path, bool down) {
+    Result<> setClickSound(asp::fs::Path const& path, bool down) {
         auto ext = lowerExt(path);
         if (ext != ".mp3" && ext != ".wav") return Err("Only .mp3 or .wav files");
-        auto dest = Mod::get()->getSaveDir() / ((down ? "press" : "release") + ext);
+        auto dest = Mod::get()->getSaveDir().join(std::string(down ? "press" : "release") + ext);
         GEODE_UNWRAP_INTO(auto data, utils::file::readBinary(path));
         GEODE_UNWRAP(utils::file::writeBinary(dest, data));
-        Mod::get()->setSavedValue(down ? "press-sound" : "release-sound", utils::string::pathToString(dest));
+        Mod::get()->setSavedValue(down ? "press-sound" : "release-sound", dest.string());
         (down ? s_press : s_release).loaded.clear();
         return Ok();
     }

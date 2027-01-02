@@ -423,19 +423,20 @@ class DeltaMenu : public Popup {
         button("Stop", { RIGHT - 48.f, 168.f }, 90.f, WHITE_EDGE, [this] { stopBot(); });
 
         card(96.f, 82.f);
-        text("Macro name", { LEFT + 12.f, 122.f });
+        text("Name, then save as", { LEFT + 12.f, 122.f });
         auto suggested = s.macro.levelName.empty() ? std::string("my macro") : s.macro.levelName;
         m_name = input({ MID, 101.f }, 320.f, suggested, "name");
-        button("Save .deltabot", { MID - 72.f, 72.f }, 130.f, ACCENT, [this] {
-            report(saveMacro(std::string(m_name->getString()), false), "Saved .deltabot");
-        });
-        button("Save GDR2", { MID + 72.f, 72.f }, 130.f, ACCENT, [this] {
-            report(saveMacro(std::string(m_name->getString()), true), "Saved GDR2");
-        });
+        button(".deltabot", { MID - 102.f, 72.f }, 96.f, ACCENT, [this] { save(Format::DeltaBot); });
+        button("GDR2", { MID, 72.f }, 96.f, ACCENT, [this] { save(Format::GDR2); });
+        button("JSON", { MID + 102.f, 72.f }, 96.f, ACCENT, [this] { save(Format::Json); });
         checkbox(32.f, "CBF botting for new recordings (.deltabot only)", s.cbf);
     }
 
-    void load(std::filesystem::path const& path) {
+    void save(Format format) {
+        report(saveMacro(std::string(m_name->getString()), format), "Macro saved");
+    }
+
+    void load(asp::fs::Path const& path) {
         report(loadMacro(path), "Macro loaded");
     }
 
@@ -450,14 +451,13 @@ class DeltaMenu : public Popup {
             auto path = files[i];
             float y = 214.f - row * 36.f;
             card(y, 32.f);
-            text(string::pathToString(path.filename()), { LEFT + 10.f, y }, .7f, true, 170.f);
+            text(path.filename() ? path.filename()->string() : std::string("?"), { LEFT + 10.f, y }, .7f, true, 170.f);
             button("Load", { RIGHT - 70.f, y }, 52.f, ACCENT, [this, path] { load(path); });
             button("Del", { RIGHT - 22.f, y }, 34.f, DANGER, [self = Ref(this), path] {
                 createQuickPopup("Delete macro", "Delete this file permanently?", "Cancel", "Delete",
                     [self, path](auto, bool yes) {
                         if (!yes) return;
-                        std::error_code ec;
-                        std::filesystem::remove(path, ec);
+                        (void)asp::fs::removeFile(path);
                         self->refresh();
                     });
             });
@@ -470,7 +470,7 @@ class DeltaMenu : public Popup {
 
         button("Import file", { MID - 72.f, 30.f }, 130.f, ACCENT, [this] {
             m_picker.spawn(
-                file::pick(file::PickMode::OpenFile, { std::nullopt, { { "Macros", { "*.deltabot", "*.gdr2" } } } }),
+                file::pick(file::PickMode::OpenFile, { std::nullopt, { { "Macros", { "*.deltabot", "*.gdr2", "*.json" } } } }),
                 [this](file::PickResult result) {
                     if (!result) return;
                     auto picked = std::move(result).unwrap();
@@ -478,9 +478,10 @@ class DeltaMenu : public Popup {
                     auto loaded = loadMacro(*picked);
                     if (loaded) {
                         // keep a copy in the macro folder
-                        std::error_code ec;
-                        std::filesystem::copy_file(*picked, macroDir() / picked->filename(),
-                            std::filesystem::copy_options::skip_existing, ec);
+                        if (auto name = picked->filename()) {
+                            auto dest = macroDir().join(*name);
+                            if (!dest.exists()) (void)asp::fs::copy(*picked, dest);
+                        }
                     }
                     report(loaded, "Macro imported");
                     refresh();
@@ -493,8 +494,14 @@ class DeltaMenu : public Popup {
         auto& s = State::get();
         toggle(214.f, "Speedhack", s.speedOn);
         number(214.f, s.speed, .05, 10.0);
-        toggle(180.f, "TPS bypass (240-1000)", s.tpsOn);
-        number(180.f, s.tps, 240.0, 1000.0);
+        if (MAX_TPS > 240.0) {
+            toggle(180.f, "TPS bypass (240-1000)", s.tpsOn);
+            number(180.f, s.tps, 240.0, MAX_TPS);
+        }
+        else {
+            card(180.f, 30.f);
+            text("TPS bypass: not available on macOS", { LEFT + 12.f, 180.f });
+        }
         toggle(146.f, "Frame stepper", s.stepper);
         toggle(112.f, "Noclip", s.noclip);
         toggle(78.f, "Show hitboxes", s.hitboxes);

@@ -415,7 +415,7 @@ class $modify(DeltaPlayLayer, PlayLayer) {
     void levelComplete() {
         auto& s = State::get();
         if (s.mode == Mode::Record && !s.macro.inputs.empty()) {
-            auto res = saveMacro(s.macro.levelName + " (auto)", false);
+            auto res = saveMacro(s.macro.levelName + " (auto)", Format::DeltaBot);
             Notification::create(res ? "Macro auto-saved" : "Auto-save failed")->show();
         }
 

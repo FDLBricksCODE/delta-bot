@@ -1,11 +1,19 @@
 #pragma once
 #include <Geode/Geode.hpp>
-#include <filesystem>
+#include <asp/fs.hpp>
 
 using namespace geode::prelude;
 
 namespace delta {
     enum class Mode { Idle, Record, Play };
+    enum class Format { DeltaBot, GDR2, Json };
+
+#ifdef GEODE_IS_MACOS
+    // the delta function is inlined on macOS, so the physics rate cannot be changed
+    constexpr double MAX_TPS = 240.0;
+#else
+    constexpr double MAX_TPS = 1000.0;
+#endif
 
     struct Input {
         uint64_t frame;
@@ -57,20 +65,20 @@ namespace delta {
         void save() const;
         double effectiveTps() const {
             if (mode != Mode::Idle) return macro.tps;
-            return tpsOn ? tps : 240.0;
+            return tpsOn ? std::min(tps, MAX_TPS) : 240.0;
         }
     };
 
-    std::filesystem::path macroDir();
-    std::vector<std::filesystem::path> listMacros();
-    Result<> saveMacro(std::string const& name, bool gdr2);
-    Result<> loadMacro(std::filesystem::path const& path);
+    asp::fs::Path macroDir();
+    std::vector<asp::fs::Path> listMacros();
+    Result<> saveMacro(std::string const& name, Format format);
+    Result<> loadMacro(asp::fs::Path const& path);
 
     Result<> startBot(Mode mode);
     void stopBot();
 
     void playClick(bool down);
-    Result<> setClickSound(std::filesystem::path const& path, bool down);
+    Result<> setClickSound(asp::fs::Path const& path, bool down);
     void resetClickSounds();
     std::string clickSoundName(bool down);
 

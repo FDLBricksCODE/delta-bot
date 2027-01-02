@@ -1,11 +1,11 @@
 {
-    "geode": "5.11.2",
-    "gd": { "win": "2.2081", "android": "2.2081", "mac": "2.2081", "ios": "2.2081" },
-    "id": "fdlbricks.delta-bot",
+    "geode": "6.2.1",
+    "gd": { "win": "2.2091", "android": "2.2091", "mac": "2.2091", "ios": "2.2091" },
+    "id": "yourname.delta-bot",
     "name": "Delta Bot",
-    "version": "v1.1.0",
-    "developer": "fdlbricks",
-    "description": "Macro bot with .deltabot and GDR2, speedhack, TPS bypass, frame stepper, noclip, hitboxes and click sounds.",
+    "version": "v1.2.0",
+    "developer": "yourname",
+    "description": "Macro bot with .deltabot, GDR2 and JSON, speedhack, TPS bypass, frame stepper, noclip, hitboxes and click sounds.",
     "tags": ["gameplay", "utility", "cheat"],
     "resources": { "files": ["resources/*.wav"] },
     "settings": {
